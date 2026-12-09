@@ -114,6 +114,9 @@
 
   .form-box{background:var(--soft); border:1px solid var(--cardBorder); border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:8px;}
   .form-row{display:flex; gap:8px;}
+  .form-row input{min-width:0;}
+  .date-option{display:flex; align-items:center; gap:8px; min-height:44px; font-size:14px;}
+  .date-option input{width:20px; height:20px; accent-color:var(--primary);}
   .form-row input, .form-row select{flex:1; border:1px solid var(--line); border-radius:10px; padding:7px 10px; font-size:14px;}
   .method-pills{display:flex; gap:6px; flex-wrap:wrap;}
   .method-pill{font-size:12px; padding:5px 11px; border-radius:999px; border:1px solid var(--line); color:var(--sub); background:#fff;}
@@ -178,6 +181,7 @@
 <div id="toast" class="toast"></div>
 
 <script>
+const GAS_CODE = "// おかね日記 同期サーバー v2\n// 既存のApps Scriptを置き換え、既存デプロイを「新バージョン」で更新してください。\n// 元のシートのA1は変更しません。合言葉（TOKEN）もそのまま使います。\nvar SYNC_SHEET_ = '_okane_sync_v2';\nvar ACTIVE_BANK_ = 'OKANE_ACTIVE_BANK_V2';\nvar CHUNK_SIZE_ = 30000;\n\nfunction doGet(e){ return handle_(e); }\nfunction doPost(e){ return handle_(e); }\nfunction handle_(e){\n  var lock = LockService.getScriptLock();\n  if(!lock.tryLock(30000)) return json_({error:'同期処理中です。少し待って再度お試しください。'});\n  try{\n    e = e || {};\n    var props = PropertiesService.getScriptProperties();\n    var token = (e.parameter && e.parameter.token) || '';\n    var saved = props.getProperty('TOKEN');\n    if(!saved){\n      if(!token) return json_({error:'token required'});\n      props.setProperty('TOKEN', token);\n      saved = token;\n    }\n    if(token !== saved) return json_({error:'unauthorized'});\n    var book = SpreadsheetApp.getActiveSpreadsheet();\n    var active = props.getProperty(ACTIVE_BANK_);\n    if(e.postData && e.postData.contents){\n      var text = e.postData.contents;\n      validate_(text);\n      var sheet = book.getSheetByName(SYNC_SHEET_) || book.insertSheet(SYNC_SHEET_);\n      var bank = active === '1' ? 2 : 1;\n      var encoded = Utilities.base64Encode(text, Utilities.Charset.UTF_8);\n      var count = Math.ceil(encoded.length / CHUNK_SIZE_);\n      if(sheet.getMaxRows() < count + 1) sheet.insertRowsAfter(sheet.getMaxRows(), count + 1 - sheet.getMaxRows());\n      var rows = [[JSON.stringify({version:2,count:count,characters:text.length})]];\n      for(var i=0; i<count; i++){\n        // 接頭辞により、ユーザー入力が数式として実行されることを防ぎます。\n        rows.push(['chunk:' + encoded.slice(i*CHUNK_SIZE_, (i+1)*CHUNK_SIZE_)]);\n      }\n      sheet.getRange(1,bank,rows.length,1).setValues(rows);\n      SpreadsheetApp.flush();\n      if(readBank_(sheet,bank) !== text) throw new Error('保存内容が一致しません。直前の保存データを維持しました。');\n      // 全チャンクの保存と読戻しが成功してから、有効な保存先を切り替えます。\n      props.setProperty(ACTIVE_BANK_, String(bank));\n      return json_({ok:true,version:2,characters:text.length});\n    }\n    var text;\n    if(active){\n      if(active !== '1' && active !== '2') throw new Error('保存先の設定を確認してください。');\n      var sheet = book.getSheetByName(SYNC_SHEET_);\n      if(!sheet) throw new Error('同期用シートが見つかりません。');\n      text = readBank_(sheet,Number(active));\n    }else{\n      // v2で初めて送信するまでは、従来のA1を読み取れます。\n      text = book.getSheets()[0].getRange('A1').getValue() || '{}';\n    }\n    return ContentService.createTextOutput(text).setMimeType(ContentService.MimeType.JSON);\n  }catch(err){\n    return json_({error: String(err.message || '保存・取得に失敗しました。')});\n  }finally{\n    lock.releaseLock();\n  }\n}\nfunction readBank_(sheet,bank){\n  var meta = JSON.parse(sheet.getRange(1,bank).getValue());\n  if(meta.version !== 2 || !Number.isInteger(meta.count) || meta.count < 1 || meta.count >= sheet.getMaxRows()){\n    throw new Error('保存データの管理情報が不正です。');\n  }\n  var rows = sheet.getRange(2,bank,meta.count,1).getValues();\n  var encoded = rows.map(function(row){\n    if(typeof row[0] !== 'string' || row[0].slice(0,6) !== 'chunk:') throw new Error('保存データが欠けています。');\n    return row[0].slice(6);\n  }).join('');\n  var text = Utilities.newBlob(Utilities.base64Decode(encoded)).getDataAsString('UTF-8');\n  if(text.length !== meta.characters) throw new Error('保存データの長さが一致しません。');\n  validate_(text);\n  return text;\n}\nfunction validate_(text){\n  var data = JSON.parse(text);\n  if(!data || !data.monthsData || typeof data.monthsData !== 'object' || Array.isArray(data.monthsData)){\n    throw new Error('おかね日記のデータではありません。');\n  }\n}\nfunction json_(obj){\n  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);\n}\n";
 /* ================= 定数 ================= */
 const DEFAULT_CATEGORIES = [
   { id:"fixed",   name:"固定費",             color:"#5B6B8C" },
@@ -394,6 +398,41 @@ function expensesByDay(){
   }));
   return days;
 }
+// 旧データの固定費を一度だけ月単位へ移行する。以後、手動で設定した日付は保持する。
+function migrateFixedMonthly(data){
+  if(data._migrations?.fixedMonthlyV1) return 0;
+  const ids=new Set(['fixed', ...(data.categories||[]).filter(c=>c.name==='固定費').map(c=>c.id)]);
+  let count=0;
+  Object.values(data.monthsData||{}).forEach(month=>{
+    (month.expenses||[]).forEach(expense=>{
+      if(ids.has(expense.categoryId) && expense.date){
+        expense.originalDate=expense.date;
+        expense.date='';
+        count++;
+      }
+    });
+  });
+  data._migrations={...data._migrations, fixedMonthlyV1:true};
+  return count;
+}
+function isFixedCategory(id){ return id==='fixed' || CATS().find(c=>c.id===id)?.name==='固定費'; }
+function expenseDateDefault(){ return todayISO().startsWith(currentKey()+'-') ? todayISO() : currentKey()+'-01'; }
+function undatedExpenses(key){ return (state.data.monthsData[key]?.expenses||[]).filter(e=>!e.date); }
+function renderUndatedMonth(key){
+  const expenses=undatedExpenses(key);
+  if(!expenses.length) return '';
+  const [year,month]=key.split('-').map(Number);
+  return `<section class="card undated-summary" data-month="${key}">
+    <div class="row-between"><h2 class="period-title">${year}年${month}月 · 日付なし</h2><strong class="mono">${yen(dayTotal(expenses))}</strong></div>
+    <p class="label-sm">固定費など、その月にまとめた支出。月の合計に含み、日別・週間合計には含みません。</p>
+    <details><summary style="font-size:14px;cursor:pointer">明細を見る（${expenses.length}件）</summary><div class="day-details">${renderDayDetails(expenses)}</div></details>
+  </section>`;
+}
+function renderExpenseDate(f, editing){
+  const prefix=editing?'edit':'form';
+  return `<label class="date-option"><input type="checkbox" data-action="${prefix}-undated" ${f.noDate?'checked':''}>月の支出として記録（日付なし）</label>
+    <div class="label-sm">日付なしの支出は、${state.year}年${state.month}月の合計だけに含めます。</div>`;
+}
 function dayTotal(expenses){ return expenses.reduce((sum,e)=>sum+Number(e.amount||0),0); }
 function renderDayDetails(expenses){
   if(!expenses.length) return `<div class="label-sm">この日の支出はありません</div>`;
@@ -411,13 +450,13 @@ function renderWeekView(){
   const total=dates.reduce((sum,date)=>sum+dayTotal(days.get(date)||[]),0);
   return `<section class="card"><h1 class="period-title">${parseDay(start).getFullYear()}年 ${dayLabel(start)}〜${dayLabel(dates[6])}</h1>
     <div class="row-between" style="margin-top:14px"><span>週間合計</span><strong class="mono" id="week-total" style="font-size:24px">${yen(total)}</strong></div>
-    <p class="label-sm">月曜〜日曜の7日間。月をまたぐ支出も含みます。</p></section>`+
+    <p class="label-sm">月曜〜日曜の7日間。月をまたぐ支出も含みます。日付なしの支出は別枠です。</p></section>`+
     dates.map(date=>{
       const expenses=days.get(date)||[];
       return `<section class="card week-day ${date===todayISO()?'is-today':''}" data-date="${date}">
         <div class="row-between"><h2 class="period-title">${dayLabel(date)}${date===todayISO()?' · 今日':''}</h2><strong class="mono">${yen(dayTotal(expenses))}</strong></div>
         <div class="day-details">${renderDayDetails(expenses)}</div></section>`;
-    }).join('');
+    }).join('') + [...new Set(dates.map(date=>date.slice(0,7)))].map(renderUndatedMonth).join('');
 }
 function renderCalendarView(){
   const first=new Date(state.year,state.month-1,1,12), count=new Date(state.year,state.month,0).getDate();
@@ -431,11 +470,12 @@ function renderCalendarView(){
     cells+=`<button class="calendar-day ${date===state.selectedDate?'selected':''} ${date===todayISO()?'today':''}" data-action="select-day" data-date="${date}" aria-pressed="${date===state.selectedDate}" aria-label="${dayLabel(date)} 支出${yen(amount)} ${expenses.length}件">
       <span class="day-number">${n}</span><span class="day-amount">${yen(amount)}</span><span class="day-count">${expenses.length?expenses.length+'件':'–'}</span></button>`;
   }
-  return `<section class="card calendar-card"><div class="row-between" style="margin-bottom:12px"><h1 class="period-title">${state.year}年${state.month}月</h1><strong class="mono" id="calendar-total">${yen(total)}</strong></div>
+  return `<section class="card calendar-card"><div class="row-between" style="margin-bottom:12px"><h1 class="period-title">${state.year}年${state.month}月</h1><strong class="mono" id="calendar-total">${yen(total+dayTotal(undatedExpenses(currentKey())))}</strong></div>
+    <div class="label-sm">月の支出合計（日付なしを含む）</div>
     <div class="calendar">${['月','火','水','木','金','土','日'].map(d=>`<div class="weekday">${d}</div>`).join('')}${cells}</div>
     <p class="label-sm">日付をタップすると、下にその日の明細を表示します。</p></section>
     <section class="card" id="selected-day"><div class="row-between"><h2 class="period-title">${dayLabel(state.selectedDate)}の支出</h2><strong class="mono">${yen(dayTotal(days.get(state.selectedDate)||[]))}</strong></div>
-    <div class="day-details">${renderDayDetails(days.get(state.selectedDate)||[])}</div></section>`;
+    <div class="day-details">${renderDayDetails(days.get(state.selectedDate)||[])}</div></section>${renderUndatedMonth(currentKey())}`;
 }
 function changePeriod(step){
   if(state.view==='week') state.weekDate=shiftDay(state.weekDate,step*7);
@@ -606,12 +646,15 @@ function renderSyncCard(){
     </div>
     <input type="file" id="import-input" accept=".json,application/json" style="display:none" />
     <div class="sync-status">この端末のデータの大きさ：約${JSON.stringify(d).length.toLocaleString("ja-JP")}文字</div>
+    <div class="sync-status" id="sync-feedback" role="status">${esc(state.syncMessage||"")}</div>
     <div class="sync-status">最終同期：${lastSync}</div>
     ${d.lastPullInfo?`<div class="sync-status" style="margin-top:2px;">最後に取得したデータ → ${esc(d.lastPullInfo)}</div>`:""}
     ${d.lastPushedAt?`<div class="sync-status" style="margin-top:2px;">最後に送信した日時 → ${esc(new Date(d.lastPushedAt).toLocaleString("ja-JP"))}</div>`:""}
     <details class="help" style="margin-top:10px;">
-      <summary>設定方法を見る（初回のみ）</summary>
+      <summary>設定方法・同期サーバーの更新</summary>
       <div class="help-steps">
+        <strong>以前から使っている方：</strong>最新データをファイルに書き出した後、既存のApps Scriptを下のコードに置き換えて保存。「デプロイ」→「デプロイを管理」→鉛筆→「新バージョン」を選択して更新してください。URL・合言葉は同じままです。最新データのある端末から先に送信してください。<br/><br/>
+        <strong>初めて使う方：</strong><br/>
         1. Googleスプレッドシートを新規作成する<br/>
         2. メニューの「拡張機能」→「Apps Script」を開く<br/>
         3. 下のコードを全部貼り付けて保存する（プロジェクト名は何でもOK）<br/>
@@ -621,29 +664,7 @@ function renderSyncCard(){
         7. 合言葉（トークン）は自分だけがわかる好きな文字列でOK。全端末で同じものを使う<br/>
         8. まずこの端末で「⬆ サーバーへ送信」を押す→他の端末では同じURL・合言葉を入れて「⬇ サーバーから取得」を押す
       </div>
-      <div class="code-box" id="gas-code">function doGet(e){ return handle_(e); }
-function doPost(e){ return handle_(e); }
-function handle_(e){
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-  var props = PropertiesService.getScriptProperties();
-  var token = (e.parameter && e.parameter.token) || "";
-  var saved = props.getProperty("TOKEN");
-  if(!saved){
-    if(!token) return json_({error:"token required"});
-    props.setProperty("TOKEN", token);
-    saved = token;
-  }
-  if(token !== saved) return json_({error:"unauthorized"});
-  if(e.postData && e.postData.contents){
-    sheet.getRange("A1").setValue(e.postData.contents);
-    return json_({ok:true});
-  }
-  var val = sheet.getRange("A1").getValue();
-  return ContentService.createTextOutput(val || "{}").setMimeType(ContentService.MimeType.JSON);
-}
-function json_(obj){
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
-}</div>
+      <div class="code-box" id="gas-code">${esc(GAS_CODE)}</div>
       <button style="font-size:12px; color:var(--primary); text-decoration:underline;" data-action="copy-gas-code">📋 上のコードをコピー</button>
     </details>
   </div>`;
@@ -659,7 +680,7 @@ function renderCategoryCard(cat, md, key){
 
   let body = "";
   if(open){
-    const expenses = md.expenses.filter(e=>e.categoryId===cat.id).slice().sort((a,b)=> a.date<b.date?1:-1);
+    const expenses = md.expenses.filter(e=>e.categoryId===cat.id).slice().sort((a,b)=> (a.date||"")<(b.date||"")?1:-1);
     const tpls = state.data.recurringTemplates.filter(t=>t.categoryId===cat.id);
 
     const tplRow = tpls.length ? `<div class="chips">${tpls.map(t=>
@@ -672,7 +693,7 @@ function renderCategoryCard(cat, md, key){
       <div class="exp-item">
         <div class="exp-main">
           <div class="mono">${yen(e.amount)}</div>
-          <div class="exp-sub">${esc(e.date.slice(5).replace('-','/'))} ・ ${esc(e.method)}${e.memo?` ・ ${esc(e.memo)}`:""}</div>
+          <div class="exp-sub">${esc(e.date ? e.date.slice(5).replace('-','/') : '日付なし（月の支出）')} ・ ${esc(e.method)}${e.memo?` ・ ${esc(e.memo)}`:""}</div>
         </div>
         <div class="exp-actions">
           <button class="exp-edit" data-action="open-edit-expense" data-id="${e.id}" data-cat="${cat.id}">✎</button>
@@ -723,8 +744,9 @@ function renderAddExpenseForm(){
   return `<div class="form-box">
     <div class="form-row">
       <input type="number" inputmode="numeric" placeholder="金額" value="${f.amount}" data-action="form-amount" autofocus />
-      <input type="date" value="${f.date}" data-action="form-date" style="flex:0 0 130px;" />
+      <input type="date" aria-label="支出日" value="${esc(f.date||'')}" ${f.noDate?'disabled':''} data-action="form-date" style="flex:0 0 130px;" />
     </div>
+    ${renderExpenseDate(f, false)}
     <div class="method-pills">
       ${METHODS.map(m=>`<button class="method-pill ${f.method===m?'active':''}" data-action="form-method" data-method="${esc(m)}">${esc(m)}</button>`).join("")}
     </div>
@@ -741,8 +763,9 @@ function renderEditExpenseForm(){
   return `<div class="form-box">
     <div class="form-row">
       <input type="number" inputmode="numeric" placeholder="金額" value="${f.amount}" data-action="edit-amount" autofocus />
-      <input type="date" value="${f.date}" data-action="edit-date" style="flex:0 0 130px;" />
+      <input type="date" aria-label="支出日" value="${esc(f.date||'')}" ${f.noDate?'disabled':''} data-action="edit-date" style="flex:0 0 130px;" />
     </div>
+    ${renderExpenseDate(f, true)}
     <div class="method-pills">
       ${METHODS.map(m=>`<button class="method-pill ${f.method===m?'active':''}" data-action="edit-method" data-method="${esc(m)}">${esc(m)}</button>`).join("")}
     </div>
@@ -938,7 +961,7 @@ function addExpense(){
   const f = state.addForm;
   if(!f.amount || Number(f.amount)<=0){ showToast("金額を入力してください"); return; }
   withMonth(state.data, currentKey(), d => {
-    d.expenses.push({ id:uid(), categoryId:f.categoryId, amount:Number(f.amount), method:f.method||METHODS[0], date:f.date||todayISO(), memo:f.memo||"" });
+    d.expenses.push({ id:uid(), categoryId:f.categoryId, amount:Number(f.amount), method:f.method||METHODS[0], date:f.noDate ? '' : (f.date||expenseDateDefault()), memo:f.memo||"" });
   });
   saveData();
   state.addForm = null;
@@ -955,7 +978,7 @@ function updateExpense(){
   if(!f.amount || Number(f.amount)<=0){ showToast("金額を入力してください"); return; }
   withMonth(state.data, currentKey(), d => {
     d.expenses = d.expenses.map(e => e.id===f.id
-      ? { ...e, amount:Number(f.amount), method:f.method||METHODS[0], date:f.date||todayISO(), memo:f.memo||"" }
+      ? { ...e, amount:Number(f.amount), method:f.method||METHODS[0], date:f.noDate ? '' : (f.date||expenseDateDefault()), memo:f.memo||"" }
       : e);
   });
   saveData();
@@ -967,7 +990,7 @@ function addFromTemplate(id){
   const tpl = state.data.recurringTemplates.find(t=>t.id===id);
   if(!tpl) return;
   withMonth(state.data, currentKey(), d => {
-    d.expenses.push({ id:uid(), categoryId:tpl.categoryId, amount:Number(tpl.amount), method:tpl.method, date:todayISO(), memo:tpl.name, templateId:tpl.id });
+    d.expenses.push({ id:uid(), categoryId:tpl.categoryId, amount:Number(tpl.amount), method:tpl.method, date:isFixedCategory(tpl.categoryId) ? '' : expenseDateDefault(), memo:tpl.name, templateId:tpl.id });
   });
   saveData();
   render();
@@ -1018,23 +1041,41 @@ function setSyncField(key, value){
   state.data[key] = value;
   saveData();
 }
+function syncMessage(message){
+  state.syncMessage=message;
+  const el=document.getElementById('sync-feedback');
+  if(el) el.textContent=message;
+  showToast(message);
+}
 async function pushSync(){
+  if(state.syncBusy) return;
   const url = (state.data.syncUrl||"").trim(), token = (state.data.syncToken||"").trim();
-  if(!url){ showToast("同期先のURLを入力してください"); return; }
-  showToast("送信中…");
+  if(!url){ syncMessage("同期先のURLを入力してください"); return; }
+  state.syncBusy=true;
+  syncMessage("送信中…");
   const now = new Date().toISOString();
+  const payload=JSON.stringify({ ...state.data, lastPushedAt: now });
   try{
-    const res = await fetch(`${url}?token=${encodeURIComponent(token)}`, { method:"POST", body: JSON.stringify({ ...state.data, lastPushedAt: now }) });
-    const text = await res.text();
-    let json; try{ json = JSON.parse(text); }catch(e){ json = null; }
-    if(json && json.error){ showToast("エラー："+json.error); return; }
-    if(!json || json.ok !== true){ showToast("送信できていません（サーバーから正常な応答がありません）。Apps Scriptの設定を確認してください"); return; }
+    const endpoint=new URL(url);
+    endpoint.searchParams.set('token',token);
+    const res = await fetch(endpoint.href, { method:"POST", body:payload });
+    let json;
+    try{ json=await res.json(); }catch(e){ throw new Error("サーバーがJSONを返しませんでした。Apps Scriptの公開設定とデプロイを確認してください。"); }
+    if(json && json.error) throw new Error(json.error);
+    if(!res.ok || !json || json.ok!==true) throw new Error("保存成功を確認できませんでした。Apps Scriptの設定を確認してください。");
+    syncMessage("サーバーの保存内容を確認中…");
+    endpoint.searchParams.set('_check',String(Date.now()));
+    const check=await fetch(endpoint.href, {cache:'no-store'});
+    const saved=await check.json();
+    if(!check.ok || JSON.stringify(saved)!==payload) throw new Error("送信内容とサーバーの内容が一致しません。送信日時は更新していません。最新データのファイルを残して再度送信してください。");
     state.data.lastPushedAt = now;
     state.data.lastSyncedAt = now;
     saveData();
+    state.syncMessage="送信完了：サーバーの保存内容との一致を確認しました。";
     render();
-    showToast("サーバーへ送信しました");
-  }catch(err){ showToast("送信に失敗しました。URLを確認してください"); }
+    showToast("保存内容の一致を確認しました");
+  }catch(err){ syncMessage("送信確認に失敗："+err.message); }
+  finally{ state.syncBusy=false; }
 }
 function summarizeData(d){
   const months = Object.keys(d.monthsData||{});
@@ -1043,6 +1084,7 @@ function summarizeData(d){
   return `送信日時：${when} ／ ${months.length}か月分 ／ 支出${count}件`;
 }
 async function pullSync(){
+  if(state.syncBusy){ syncMessage("送信の確認が完了するまでお待ちください。"); return; }
   const url = (state.data.syncUrl||"").trim(), token = (state.data.syncToken||"").trim();
   if(!url){ showToast("同期先のURLを入力してください"); return; }
   if(!confirm("サーバー側のデータでこの端末のデータを上書きします。よろしいですか？")) return;
@@ -1054,6 +1096,7 @@ async function pullSync(){
     if(json && json.error){ showToast("エラー："+json.error); return; }
     if(!json || !json.monthsData){ showToast("サーバーにまだデータがありません。先に「送信」してください"); return; }
     state.data = { ...defaultData(), ...json, syncUrl:url, syncToken:token, lastSyncedAt: new Date().toISOString(), lastPullInfo: summarizeData(json) };
+    migrateFixedMonthly(state.data);
     saveData();
     render();
     showToast("サーバーから取得しました");
@@ -1077,6 +1120,7 @@ function importFileText(text){
   if(!confirm(`このファイルのデータ（${months}か月分／支出${count}件）で、この端末のデータを上書きします。よろしいですか？`)) return;
   const keepUrl = state.data.syncUrl, keepToken = state.data.syncToken;
   state.data = { ...defaultData(), ...json, syncUrl:keepUrl, syncToken:keepToken };
+  migrateFixedMonthly(state.data);
   saveData();
   render();
   showToast("ファイルから読み込みました");
@@ -1144,7 +1188,7 @@ document.addEventListener("click", (e)=>{
     render();
   }
   else if(act==="open-add-form"){
-    state.addForm = { categoryId: el.dataset.cat, amount:"", method: METHODS[0], date: todayISO(), memo:"" };
+    state.addForm = { categoryId: el.dataset.cat, amount:"", method: METHODS[0], date: expenseDateDefault(), noDate:isFixedCategory(el.dataset.cat), memo:"" };
     state.editForm = null;
     render();
     const inp = document.querySelector('[data-action="form-amount"]');
@@ -1158,7 +1202,7 @@ document.addEventListener("click", (e)=>{
     const md = getMonth(state.data, currentKey());
     const exp = md.expenses.find(x=>x.id===el.dataset.id);
     if(exp){
-      state.editForm = { id:exp.id, categoryId:exp.categoryId, amount:exp.amount, method:exp.method, date:exp.date, memo:exp.memo||"" };
+      state.editForm = { id:exp.id, categoryId:exp.categoryId, amount:exp.amount, method:exp.method, date:exp.date||exp.originalDate||expenseDateDefault(), noDate:!exp.date, memo:exp.memo||"" };
       state.addForm = null;
       render();
     }
@@ -1231,6 +1275,11 @@ document.addEventListener("change", (e)=>{
     return;
   }
   const el = e.target;
+  if(el.dataset.action==='form-undated' || el.dataset.action==='edit-undated'){
+    const f=el.dataset.action==='form-undated' ? state.addForm : state.editForm;
+    if(f){ f.noDate=el.checked; render(); }
+    return;
+  }
   if(el.dataset.action==="select-period" && el.value){
     if(!el.validity.valid) return;
     if(state.view==='week') state.weekDate=el.value;
@@ -1241,6 +1290,10 @@ document.addEventListener("change", (e)=>{
 });
 
 /* ================= 起動 ================= */
+if(!state.data._migrations?.fixedMonthlyV1){
+  migrateFixedMonthly(state.data);
+  saveData();
+}
 render();
 </script>
 </body>
