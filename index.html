@@ -28,7 +28,7 @@
   body{
     background:var(--paper); color:var(--ink);
     font-family:'Zen Kaku Gothic New','Hiragino Sans',sans-serif;
-    padding-bottom:36px;
+    padding-bottom:calc(170px + env(safe-area-inset-bottom, 0px));
     -webkit-tap-highlight-color:transparent;
   }
   .mono{font-family:'JetBrains Mono',monospace;}
@@ -38,8 +38,8 @@
   button{cursor:pointer; border:none; background:none;}
 
   /* header */
-  .header{position:sticky; top:0; z-index:30; background:rgba(244,245,241,.95); backdrop-filter:blur(4px);
-    border-bottom:1px solid var(--line); padding:14px 16px 8px;}
+  .header{background:var(--paper); border-bottom:1px solid var(--line);
+    padding:calc(16px + env(safe-area-inset-top, 0px)) 16px 12px;}
   .header-row{display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;}
   .title{font-size:18px; font-weight:700; letter-spacing:.02em;}
   .seg{display:flex; background:var(--pillBg); border-radius:999px; padding:2px; font-size:14px;}
@@ -142,10 +142,33 @@
   .csv-box{background:#fff; border:1px solid var(--cardBorder); border-radius:16px; padding:12px; display:flex; flex-direction:column; gap:8px;}
   .csv-box textarea{width:100%; font-size:10px; background:var(--soft); border:1px solid var(--cardBorder); border-radius:10px; padding:8px;}
 
-  .toast{position:fixed; bottom:26px; left:50%; transform:translateX(-50%); background:var(--dark); color:#fff;
+  .toast{position:fixed; bottom:calc(174px + env(safe-area-inset-bottom, 0px)); left:50%; transform:translateX(-50%); background:var(--dark); color:#fff;
     font-size:13px; padding:9px 16px; border-radius:999px; box-shadow:0 4px 14px rgba(0,0,0,.15); z-index:50;
     display:flex; align-items:center; gap:6px; opacity:0; transition:opacity .2s, transform .2s;}
   .toast.show{opacity:1;}
+  .toast{pointer-events:none;}
+  .bottom-bar{position:fixed; bottom:0; left:0; right:0; z-index:30; background:var(--paper);
+    border-top:1px solid var(--line); padding:8px 12px calc(8px + env(safe-area-inset-bottom, 0px));}
+  .bottom-nav{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px;}
+  .bottom-nav button{min-height:48px; padding:6px 2px; font-size:13px; border-radius:12px; color:var(--sub);}
+  .bottom-nav button.active{background:var(--dark); color:white;}
+  .period-controls{display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:8px;}
+  .period-controls button{min-width:44px; min-height:44px; color:var(--primary); background:white; border:1px solid var(--line); border-radius:10px;}
+  .period-controls input{min-width:0; max-width:190px; min-height:44px; padding:6px; border:1px solid var(--line); border-radius:10px; background:white; color:var(--ink); font-size:16px;}
+  .calendar{display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px;}
+  .weekday{text-align:center; font-size:12px; padding:8px 0; color:var(--sub);}
+  .calendar-day{min-width:0; min-height:70px; padding:6px 1px; border:1px solid var(--line); border-radius:8px; background:var(--soft); color:var(--ink);}
+  .calendar-day.selected{background:var(--primarySoft); border:2px solid var(--primary);}
+  .calendar-day.today .day-number{text-decoration:underline; text-underline-offset:3px; font-weight:700;}
+  .day-number{display:block; font-size:13px; margin-bottom:8px;}
+  .day-amount{display:block; font-size:clamp(9px,2.6vw,14px); font-weight:600; overflow-wrap:anywhere;}
+  .day-count{display:block; font-size:10px; color:var(--sub); margin-top:3px;}
+  .calendar-card{padding:12px;}
+  .day-details{margin-top:12px; display:flex; flex-direction:column; gap:8px;}
+  .day-details .exp-sub{white-space:normal; overflow-wrap:anywhere;}
+  .week-day.is-today{border-color:var(--primary);}
+  .period-title{font-size:16px; margin:0;}
+  button:focus-visible{outline:2px solid var(--primary); outline-offset:2px;}
 
   .empty{text-align:center; font-size:13px; color:var(--faint2); padding:48px 0;}
 </style>
@@ -179,7 +202,12 @@ const STORAGE_KEY = "kakeibo-data-v1";
 const yen = n => "¥" + Math.round(n||0).toLocaleString("ja-JP");
 const uid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,7);
 const mKey = (y,m) => `${y}-${String(m).padStart(2,"0")}`;
-const todayISO = () => new Date().toISOString().slice(0,10);
+const dateISO = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const todayISO = () => dateISO(new Date());
+const parseDay = iso => { const [y,m,d] = iso.split("-").map(Number); return new Date(y,m-1,d,12); };
+const shiftDay = (iso,n) => { const d=parseDay(iso); d.setDate(d.getDate()+n); return dateISO(d); };
+const weekStart = iso => { const d=parseDay(iso); return shiftDay(iso,-((d.getDay()+6)%7)); };
+const dayLabel = iso => { const d=parseDay(iso); return `${d.getMonth()+1}/${d.getDate()}（${"日月火水木金土"[d.getDay()]}）`; };
 const esc = s => String(s??"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 function defaultMonth(){
@@ -305,7 +333,9 @@ function buildTSV(history){
 const now = new Date();
 const state = {
   data: loadData(),
-  view: "month",           // 'month' | 'history'
+  view: "month",           // month | week | calendar | history
+  weekDate: todayISO(),
+  selectedDate: todayISO(),
   year: now.getFullYear(),
   month: now.getMonth()+1,
   openCat: null,
@@ -331,32 +361,90 @@ function currentKey(){ return mKey(state.year, state.month); }
 
 function render(){
   const app = document.getElementById("app");
-  app.innerHTML = renderHeader() + `<div class="content">` + (state.view==="month" ? renderMonthView() : renderHistoryView()) + `</div>`;
+  const views = {month:renderMonthView, week:renderWeekView, calendar:renderCalendarView, history:renderHistoryView};
+  app.innerHTML = renderHeader() + `<main class="content">${views[state.view]()}</main>` + renderBottomBar();
 }
 
 function renderHeader(){
-  let monthsHtml = "";
-  if(state.view==="month"){
-    monthsHtml = `<div class="months">` + MONTH_LABELS.map((label,i)=>{
-      const mnum=i+1, mk=mKey(state.year,mnum);
-      const md = state.data.monthsData[mk];
-      const dotColor = md?.recorded ? (md.dirty ? "#D4A24C" : "#4C8577") : null;
-      return `<button class="month-btn ${mnum===state.month?'active':''}" data-action="set-month" data-month="${mnum}">
-        ${label}${dotColor?`<span class="month-dot" style="background:${dotColor}"></span>`:""}
-      </button>`;
-    }).join("") + `</div>`;
-  }
-  return `
-  <div class="header">
-    <div class="header-row">
-      <div class="title">おかね日記</div>
-      <div class="seg">
-        <button class="${state.view==='month'?'active':''}" data-action="set-view" data-view="month">月ごと</button>
-        <button class="${state.view==='history'?'active':''}" data-action="set-view" data-view="history">履歴</button>
-      </div>
-    </div>
-    ${monthsHtml}
+  return `<header class="header"><div class="title">おかね日記</div>
+    <div class="label-sm">${state.view==='week'?'週間 · 月曜はじまり':state.view==='history'?'記録した履歴':`${state.year}年${state.month}月`}</div></header>`;
+}
+
+function renderBottomBar(){
+  const weekly = state.view==='week';
+  const controls = state.view==='history' ? '' : `<div class="period-controls" aria-label="表示期間">
+    <button data-action="shift-period" data-step="-1" aria-label="${weekly?'前の週':'前の月'}">‹</button>
+    <input type="${weekly?'date':'month'}" aria-label="${weekly?'表示する週の日付':'表示する年月'}" data-action="select-period" value="${weekly?state.weekDate:currentKey()}" />
+    <button data-action="shift-period" data-step="1" aria-label="${weekly?'次の週':'次の月'}">›</button>
+    <button data-action="go-today">${weekly?'今週':'今月'}</button>
   </div>`;
+  return `<footer class="bottom-bar">${controls}<nav class="bottom-nav" aria-label="ページ切り替え">
+    ${[['month','月ごと'],['week','週間'],['calendar','月間'],['history','履歴']].map(([view,label])=>
+      `<button data-action="set-view" data-view="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${label}</button>`).join('')}
+  </nav></footer>`;
+}
+
+// 保存先の月にかかわらず、実際の支出日で集計する（年・月をまたぐ週にも対応）。
+function expensesByDay(){
+  const days = new Map();
+  Object.values(state.data.monthsData).forEach(month => (month.expenses||[]).forEach(e=>{
+    if(!e.date) return;
+    if(!days.has(e.date)) days.set(e.date,[]);
+    days.get(e.date).push(e);
+  }));
+  return days;
+}
+function dayTotal(expenses){ return expenses.reduce((sum,e)=>sum+Number(e.amount||0),0); }
+function renderDayDetails(expenses){
+  if(!expenses.length) return `<div class="label-sm">この日の支出はありません</div>`;
+  return expenses.map(e=>{
+    const cat=CATS().find(c=>c.id===e.categoryId);
+    return `<div class="exp-item"><div class="exp-main">
+      <div>${esc(cat?.name||'削除済みの項目')}</div>
+      <div class="exp-sub">${esc(e.memo||'メモなし')} · ${esc(e.method||'')}</div>
+    </div><strong class="mono">${yen(e.amount)}</strong></div>`;
+  }).join('');
+}
+function renderWeekView(){
+  const start=weekStart(state.weekDate), days=expensesByDay();
+  const dates=Array.from({length:7},(_,i)=>shiftDay(start,i));
+  const total=dates.reduce((sum,date)=>sum+dayTotal(days.get(date)||[]),0);
+  return `<section class="card"><h1 class="period-title">${parseDay(start).getFullYear()}年 ${dayLabel(start)}〜${dayLabel(dates[6])}</h1>
+    <div class="row-between" style="margin-top:14px"><span>週間合計</span><strong class="mono" id="week-total" style="font-size:24px">${yen(total)}</strong></div>
+    <p class="label-sm">月曜〜日曜の7日間。月をまたぐ支出も含みます。</p></section>`+
+    dates.map(date=>{
+      const expenses=days.get(date)||[];
+      return `<section class="card week-day ${date===todayISO()?'is-today':''}" data-date="${date}">
+        <div class="row-between"><h2 class="period-title">${dayLabel(date)}${date===todayISO()?' · 今日':''}</h2><strong class="mono">${yen(dayTotal(expenses))}</strong></div>
+        <div class="day-details">${renderDayDetails(expenses)}</div></section>`;
+    }).join('');
+}
+function renderCalendarView(){
+  const first=new Date(state.year,state.month-1,1,12), count=new Date(state.year,state.month,0).getDate();
+  const prefix=currentKey()+'-', days=expensesByDay();
+  if(!state.selectedDate.startsWith(prefix)) state.selectedDate=prefix+'01';
+  let cells=Array.from({length:(first.getDay()+6)%7},()=>'<div aria-hidden="true"></div>').join('');
+  let total=0;
+  for(let n=1;n<=count;n++){
+    const date=prefix+String(n).padStart(2,'0'), expenses=days.get(date)||[], amount=dayTotal(expenses);
+    total+=amount;
+    cells+=`<button class="calendar-day ${date===state.selectedDate?'selected':''} ${date===todayISO()?'today':''}" data-action="select-day" data-date="${date}" aria-pressed="${date===state.selectedDate}" aria-label="${dayLabel(date)} 支出${yen(amount)} ${expenses.length}件">
+      <span class="day-number">${n}</span><span class="day-amount">${yen(amount)}</span><span class="day-count">${expenses.length?expenses.length+'件':'–'}</span></button>`;
+  }
+  return `<section class="card calendar-card"><div class="row-between" style="margin-bottom:12px"><h1 class="period-title">${state.year}年${state.month}月</h1><strong class="mono" id="calendar-total">${yen(total)}</strong></div>
+    <div class="calendar">${['月','火','水','木','金','土','日'].map(d=>`<div class="weekday">${d}</div>`).join('')}${cells}</div>
+    <p class="label-sm">日付をタップすると、下にその日の明細を表示します。</p></section>
+    <section class="card" id="selected-day"><div class="row-between"><h2 class="period-title">${dayLabel(state.selectedDate)}の支出</h2><strong class="mono">${yen(dayTotal(days.get(state.selectedDate)||[]))}</strong></div>
+    <div class="day-details">${renderDayDetails(days.get(state.selectedDate)||[])}</div></section>`;
+}
+function changePeriod(step){
+  if(state.view==='week') state.weekDate=shiftDay(state.weekDate,step*7);
+  else{
+    const d=new Date(state.year,state.month-1+step,1,12);
+    state.year=d.getFullYear(); state.month=d.getMonth()+1;
+  }
+  state.openCat=null; state.addForm=null; state.editForm=null;
+  render();
 }
 
 function renderMonthView(){
@@ -1039,8 +1127,15 @@ document.addEventListener("click", (e)=>{
   if(!el) return;
   const act = el.dataset.action;
 
-  if(act==="set-view"){ state.view = el.dataset.view; state.openCat=null; state.addForm=null; state.editForm=null; render(); }
+  if(act==="set-view"){ state.view = el.dataset.view; state.openCat=null; state.addForm=null; state.editForm=null; render(); window.scrollTo(0,0); }
   else if(act==="set-month"){ state.month = Number(el.dataset.month); state.openCat=null; state.addForm=null; state.editForm=null; render(); }
+  else if(act==="shift-period"){ changePeriod(Number(el.dataset.step)); }
+  else if(act==="select-day"){ state.selectedDate=el.dataset.date; render(); }
+  else if(act==="go-today"){
+    const d=new Date(); state.year=d.getFullYear(); state.month=d.getMonth()+1;
+    state.weekDate=todayISO(); state.selectedDate=todayISO();
+    state.openCat=null; state.addForm=null; state.editForm=null; render();
+  }
   else if(act==="toggle-cat"){
     const cat = el.dataset.cat;
     state.openCat = state.openCat===cat ? null : cat;
@@ -1136,6 +1231,12 @@ document.addEventListener("change", (e)=>{
     return;
   }
   const el = e.target;
+  if(el.dataset.action==="select-period" && el.value){
+    if(!el.validity.valid) return;
+    if(state.view==='week') state.weekDate=el.value;
+    else { const [y,m]=el.value.split('-').map(Number); state.year=y; state.month=m; }
+    state.openCat=null; state.addForm=null; state.editForm=null; render();
+  }
   if(el.dataset.action==="tpl-category"){ state.tplForm.categoryId = el.value; }
 });
 
