@@ -314,10 +314,11 @@ function withMonth(data,key,fn){
   data.monthsData = { ...data.monthsData, [key]: draft };
   return data;
 }
-function spentByCategory(m,catId){ return m.expenses.filter(e=>e.categoryId===catId).reduce((s,e)=>s+Number(e.amount||0),0); }
-function spentByMethod(m,method){ return m.expenses.filter(e=>e.method===method).reduce((s,e)=>s+Number(e.amount||0),0); }
+function spendingExpenses(m){ return m.expenses.filter(e=>!isNisaExpense(e)); }
+function spentByCategory(m,catId){ return spendingExpenses(m).filter(e=>e.categoryId===catId).reduce((s,e)=>s+Number(e.amount||0),0); }
+function spentByMethod(m,method){ return spendingExpenses(m).filter(e=>e.method===method).reduce((s,e)=>s+Number(e.amount||0),0); }
 function totalBudget(m){ return Object.values(m.budgets).reduce((s,v)=>s+Number(v||0),0); }
-function totalSpent(m){ return m.expenses.reduce((s,e)=>s+Number(e.amount||0),0); }
+function totalSpent(m){ return spendingExpenses(m).reduce((s,e)=>s+Number(e.amount||0),0); }
 
 // 既に支出として記録済みの積立は、現金残額から重ねて差し引かない。
 function isNisaLabel(text){ return /^(?:nisa|ニーサ|にーさ)(?:\s*(?:つみたて|積立|積み立て|積立額|つみたて額))?$/i.test(String(text||'').normalize('NFKC').trim()); }
@@ -327,7 +328,7 @@ function recordedNisa(m){
     .reduce((sum,e)=>sum+Number(e.amount||0),0);
 }
 function nisaAmount(m){ return m.nisaContribution==null ? recordedNisa(m) : Number(m.nisaContribution||0); }
-function remainingAfterNisa(m){ return Number(m.income||0)-totalSpent(m)-Math.max(0,nisaAmount(m)-recordedNisa(m)); }
+function remainingAfterNisa(m){ return Number(m.income||0)-totalSpent(m)-Math.max(nisaAmount(m),recordedNisa(m)); }
 function nisaYearTotal(){ return Object.entries(state.data.monthsData).filter(([key])=>key.startsWith(state.year+'-')).reduce((sum,[,m])=>sum+nisaAmount(m),0); }
 
 function buildSnapshot(year, monthNum, m){
@@ -337,7 +338,7 @@ function buildSnapshot(year, monthNum, m){
   return {
     monthKey: mKey(year,monthNum), year, monthNum, label:`${year}年${MONTH_LABELS[monthNum-1]}`,
     bankBalance:Number(m.bankBalance||0), income:Number(m.income||0), nisaContribution:nisaAmount(m), afterNisa:remainingAfterNisa(m), catBudget, catActual,
-    totalBudget: totalBudget(m), totalActual: totalSpent(m), byMethod,
+    totalBudget: totalBudget(m), totalActual: totalSpent(m), spendingBasis:'excluding-nisa', byMethod,
     memo: m.memo||"", recordedAt: new Date().toISOString(),
   };
 }
@@ -416,7 +417,7 @@ function renderBottomBar(){
 function expensesByDay(){
   const days = new Map();
   Object.values(state.data.monthsData).forEach(month => (month.expenses||[]).forEach(e=>{
-    if(!e.date) return;
+    if(!e.date || isNisaExpense(e)) return;
     if(!days.has(e.date)) days.set(e.date,[]);
     days.get(e.date).push(e);
   }));
@@ -441,7 +442,7 @@ function migrateFixedMonthly(data){
 }
 function isFixedCategory(id){ return id==='fixed' || CATS().find(c=>c.id===id)?.name==='固定費'; }
 function expenseDateDefault(){ return todayISO().startsWith(currentKey()+'-') ? todayISO() : currentKey()+'-01'; }
-function undatedExpenses(key){ return (state.data.monthsData[key]?.expenses||[]).filter(e=>!e.date); }
+function undatedExpenses(key){ return (state.data.monthsData[key]?.expenses||[]).filter(e=>!e.date && !isNisaExpense(e)); }
 function renderUndatedMonth(key){
   const expenses=undatedExpenses(key);
   if(!expenses.length) return '';
@@ -619,7 +620,7 @@ function renderMonthView(){
         <span>収入</span><span class="mono" id="income-base">${yen(income)}</span>
       </div>
       <div class="row-between" style="font-size:13px; color:var(--sub);">
-        <span>支出合計</span><span class="mono" id="income-spent">-${yen(tSpent)}</span>
+        <span>支出合計（NISA除く）</span><span class="mono" id="income-spent">-${yen(tSpent)}</span>
       </div>
       <div class="row-between" style="font-size:15px; font-weight:600; margin-top:4px; border-top:1px solid var(--softBorder); padding-top:8px;">
         <span>収入からの残り</span><span class="mono ${incomeRemaining<0?'neg':''}" id="income-remaining">${yen(incomeRemaining)}</span>
@@ -631,10 +632,11 @@ function renderMonthView(){
       <div class="amount-row"><span class="mono" style="font-size:18px">¥</span>
         <input id="nisa-input" class="amount-input mono" type="number" inputmode="numeric" min="0" step="1" placeholder="0"
           value="${nisaAmount(md)||''}" data-action="input-nisa" /></div>
-      <p class="label-sm">その月に積み立てた金額を記録します。この欄の入力は支出合計・日別・週間合計には加算しません。</p>
-      <p class="label-sm" id="nisa-overlap">${recordedNisa(md)>0?`支出に登録済みのNISA ${yen(recordedNisa(md))} は、積立後の残額から二重に差し引きません。`:''}</p>
+      <p class="label-sm">その月に積み立てた金額を記録します。NISAは資産形成として、固定費・支出合計・日別・週間合計から分けて表示します。</p>
+      <p class="label-sm" id="nisa-overlap">${recordedNisa(md)>0?`以前の項目から引き継いだNISA：${yen(recordedNisa(md))}。固定費には含めず、積立後の残額から一度だけ差し引きます。`:''}</p>
       <div class="row-between"><span style="font-size:13px">${state.year}年の積立合計</span><strong class="mono" id="nisa-year-total">${yen(nisaYearTotal())}</strong></div>
       <div class="label-sm">記録した積立額の合計です。運用益を含む評価額ではありません。</div>
+      ${renderLegacyNisa(md)}
       <div class="row-between" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><span style="font-size:14px">積立後に残るお金</span><strong class="mono ${remainingAfterNisa(md)<0?'neg':''}" id="after-nisa">${yen(remainingAfterNisa(md))}</strong></div>
     </section>
 
@@ -761,6 +763,17 @@ function renderSyncCard(){
   </div>`;
 }
 
+function renderLegacyNisa(md){
+  const records=md.expenses.filter(isNisaExpense);
+  if(!records.length) return '';
+  return `<details id="legacy-nisa-records" ${state.editForm && records.some(e=>e.id===state.editForm.id)?'open':''} style="margin-top:12px"><summary style="font-size:13px;cursor:pointer">引き継いだNISAの明細（${records.length}件）</summary>
+    <div class="day-details">${records.map(e=>{
+      if(state.editForm?.id===e.id) return renderEditExpenseForm();
+      return `<div class="exp-item"><div class="exp-main"><div class="mono">${yen(e.amount)}</div><div class="exp-sub">${esc(e.date||'日付なし')} · ${esc(e.method||'')} · ${esc(e.memo||'NISA')}</div></div>
+        <div class="exp-actions"><button class="exp-edit" aria-label="NISAの明細を編集" data-action="open-edit-expense" data-id="${esc(e.id)}">✎</button><button class="exp-del" aria-label="NISAの明細を削除" data-action="delete-expense" data-id="${esc(e.id)}">🗑</button></div></div>`;
+    }).join('')}</div></details>`;
+}
+
 function renderCategoryCard(cat, md, key){
   const spent = spentByCategory(md, cat.id);
   const budget = Number(md.budgets[cat.id]||0);
@@ -771,8 +784,8 @@ function renderCategoryCard(cat, md, key){
 
   let body = "";
   if(open){
-    const expenses = md.expenses.filter(e=>e.categoryId===cat.id).slice().sort((a,b)=> (a.date||"")<(b.date||"")?1:-1);
-    const tpls = state.data.recurringTemplates.filter(t=>t.categoryId===cat.id);
+    const expenses = spendingExpenses(md).filter(e=>e.categoryId===cat.id).slice().sort((a,b)=> (a.date||"")<(b.date||"")?1:-1);
+    const tpls = state.data.recurringTemplates.filter(t=>t.categoryId===cat.id && !isNisaLabel(t.name));
 
     const tplRow = tpls.length ? `<div class="chips">${tpls.map(t=>
       `<button class="chip" data-action="add-from-tpl" data-id="${t.id}">🔁 ${esc(t.name)}（${yen(t.amount)}）</button>`
@@ -998,6 +1011,7 @@ function renderHistoryView(){
     }).join("");
 
   return `
+    ${history.some(h=>h.spendingBasis!=='excluding-nisa')?'<div class="banner warn">古い履歴にはNISAを含む金額が残る場合があります。「月ごと」で再記録すると現在の分類に更新できます。</div>':''}
     ${renderBalanceChart(history)}
     <div class="row-between">
       <div class="label-sm" style="font-size:13px;">📅 記録した月：${history.length}件</div>
