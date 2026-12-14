@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="おかね日記">
 <meta name="theme-color" content="#243B3B">
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap');
+  /* 外部フォントを待たず、端末のフォントで表示する。 */
 
   :root{
     --paper:#F4F5F1; --ink:#2A2E2A; --sub:#5B6B63; --faint:#8A8A7E; --faint2:#B5B3A6;
@@ -27,11 +27,11 @@
   html,body{margin:0;padding:0;}
   body{
     background:var(--paper); color:var(--ink);
-    font-family:'Zen Kaku Gothic New','Hiragino Sans',sans-serif;
+    font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Yu Gothic',sans-serif;
     padding-bottom:calc(170px + env(safe-area-inset-bottom, 0px));
     -webkit-tap-highlight-color:transparent;
   }
-  .mono{font-family:'JetBrains Mono',monospace;}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
   input,textarea,select,button{font-family:inherit; font-size:15px;}
   input:focus,textarea:focus,select:focus{outline:none;border-color:var(--primary) !important;}
   input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
@@ -105,7 +105,7 @@
   details.help summary{cursor:pointer; font-size:13px; color:var(--primary); font-weight:500;}
   details.help[open] summary{margin-bottom:8px;}
   .help-steps{font-size:12.5px; color:var(--sub); line-height:1.9;}
-  .help-steps code, .code-box{font-family:'JetBrains Mono',monospace; font-size:11px; background:#1f2b28; color:#d8e6df;
+  .help-steps code, .code-box{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11px; background:#1f2b28; color:#d8e6df;
     border-radius:10px; padding:10px; display:block; white-space:pre-wrap; word-break:break-all; margin:8px 0;}
   .sync-status{font-size:12px; color:var(--faint);}
 
@@ -152,7 +152,7 @@
   .toast{pointer-events:none;}
   .bottom-bar{position:fixed; bottom:0; left:0; right:0; z-index:30; background:var(--paper);
     border-top:1px solid var(--line); padding:8px 12px calc(8px + env(safe-area-inset-bottom, 0px));}
-  .bottom-nav{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px;}
+  .bottom-nav{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px;}
   .bottom-nav button{min-height:48px; padding:6px 2px; font-size:13px; border-radius:12px; color:var(--sub);}
   .bottom-nav button.active{background:var(--dark); color:white;}
   .period-controls{display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:8px;}
@@ -173,6 +173,17 @@
   .period-title{font-size:16px; margin:0;}
   button:focus-visible{outline:2px solid var(--primary); outline-offset:2px;}
 
+  .graph-svg{display:block; width:100%; height:auto; max-width:440px; margin:auto;}
+  .graph-legend{display:flex; flex-direction:column; gap:10px; margin-top:14px; font-size:13px;}
+  .graph-legend-row{display:flex; align-items:center; gap:8px;}
+  .graph-legend-row .name{flex:1; min-width:0; overflow-wrap:anywhere;}
+  .graph-scope{display:flex; flex-wrap:wrap; gap:8px; margin-top:16px;}
+  .graph-scope button{min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:12px; color:var(--sub);}
+  .graph-scope button.active{background:var(--primary); color:white; border-color:var(--primary);}
+  .graph-table-wrap{overflow-x:auto; margin-top:12px;}
+  .graph-table{border-collapse:collapse; width:100%; font-size:12px;}
+  .graph-table th,.graph-table td{padding:8px; text-align:right; white-space:nowrap; border-bottom:1px solid var(--line);}
+  .graph-table th:first-child{text-align:left;}
   .empty{text-align:center; font-size:13px; color:var(--faint2); padding:48px 0;}
 </style>
 </head>
@@ -181,7 +192,7 @@
 <div id="toast" class="toast"></div>
 
 <script>
-const GAS_CODE = "// おかね日記 同期サーバー v2\n// 既存のApps Scriptを置き換え、既存デプロイを「新バージョン」で更新してください。\n// 元のシートのA1は変更しません。合言葉（TOKEN）もそのまま使います。\nvar SYNC_SHEET_ = '_okane_sync_v2';\nvar ACTIVE_BANK_ = 'OKANE_ACTIVE_BANK_V2';\nvar CHUNK_SIZE_ = 30000;\n\nfunction doGet(e){ return handle_(e); }\nfunction doPost(e){ return handle_(e); }\nfunction handle_(e){\n  var lock = LockService.getScriptLock();\n  if(!lock.tryLock(30000)) return json_({error:'同期処理中です。少し待って再度お試しください。'});\n  try{\n    e = e || {};\n    var props = PropertiesService.getScriptProperties();\n    var token = (e.parameter && e.parameter.token) || '';\n    var saved = props.getProperty('TOKEN');\n    if(!saved){\n      if(!token) return json_({error:'token required'});\n      props.setProperty('TOKEN', token);\n      saved = token;\n    }\n    if(token !== saved) return json_({error:'unauthorized'});\n    var book = SpreadsheetApp.getActiveSpreadsheet();\n    var active = props.getProperty(ACTIVE_BANK_);\n    if(e.postData && e.postData.contents){\n      var text = e.postData.contents;\n      validate_(text);\n      var sheet = book.getSheetByName(SYNC_SHEET_) || book.insertSheet(SYNC_SHEET_);\n      var bank = active === '1' ? 2 : 1;\n      var encoded = Utilities.base64Encode(text, Utilities.Charset.UTF_8);\n      var count = Math.ceil(encoded.length / CHUNK_SIZE_);\n      if(sheet.getMaxRows() < count + 1) sheet.insertRowsAfter(sheet.getMaxRows(), count + 1 - sheet.getMaxRows());\n      var rows = [[JSON.stringify({version:2,count:count,characters:text.length})]];\n      for(var i=0; i<count; i++){\n        // 接頭辞により、ユーザー入力が数式として実行されることを防ぎます。\n        rows.push(['chunk:' + encoded.slice(i*CHUNK_SIZE_, (i+1)*CHUNK_SIZE_)]);\n      }\n      sheet.getRange(1,bank,rows.length,1).setValues(rows);\n      SpreadsheetApp.flush();\n      if(readBank_(sheet,bank) !== text) throw new Error('保存内容が一致しません。直前の保存データを維持しました。');\n      // 全チャンクの保存と読戻しが成功してから、有効な保存先を切り替えます。\n      props.setProperty(ACTIVE_BANK_, String(bank));\n      return json_({ok:true,version:2,characters:text.length});\n    }\n    var text;\n    if(active){\n      if(active !== '1' && active !== '2') throw new Error('保存先の設定を確認してください。');\n      var sheet = book.getSheetByName(SYNC_SHEET_);\n      if(!sheet) throw new Error('同期用シートが見つかりません。');\n      text = readBank_(sheet,Number(active));\n    }else{\n      // v2で初めて送信するまでは、従来のA1を読み取れます。\n      text = book.getSheets()[0].getRange('A1').getValue() || '{}';\n    }\n    return ContentService.createTextOutput(text).setMimeType(ContentService.MimeType.JSON);\n  }catch(err){\n    return json_({error: String(err.message || '保存・取得に失敗しました。')});\n  }finally{\n    lock.releaseLock();\n  }\n}\nfunction readBank_(sheet,bank){\n  var meta = JSON.parse(sheet.getRange(1,bank).getValue());\n  if(meta.version !== 2 || !Number.isInteger(meta.count) || meta.count < 1 || meta.count >= sheet.getMaxRows()){\n    throw new Error('保存データの管理情報が不正です。');\n  }\n  var rows = sheet.getRange(2,bank,meta.count,1).getValues();\n  var encoded = rows.map(function(row){\n    if(typeof row[0] !== 'string' || row[0].slice(0,6) !== 'chunk:') throw new Error('保存データが欠けています。');\n    return row[0].slice(6);\n  }).join('');\n  var text = Utilities.newBlob(Utilities.base64Decode(encoded)).getDataAsString('UTF-8');\n  if(text.length !== meta.characters) throw new Error('保存データの長さが一致しません。');\n  validate_(text);\n  return text;\n}\nfunction validate_(text){\n  var data = JSON.parse(text);\n  if(!data || !data.monthsData || typeof data.monthsData !== 'object' || Array.isArray(data.monthsData)){\n    throw new Error('おかね日記のデータではありません。');\n  }\n}\nfunction json_(obj){\n  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);\n}\n";
+const GAS_CODE = "// おかね日記 同期サーバー v3（年別家計簿つき）\n// 既存のApps Scriptを置き換え、既存デプロイを「新バージョン」で更新してください。\n// 元のシートのA1は変更しません。合言葉（TOKEN）もそのまま使います。\nvar SYNC_SHEET_ = '_okane_sync_v2';\nvar ACTIVE_BANK_ = 'OKANE_ACTIVE_BANK_V2';\nvar CHUNK_SIZE_ = 30000;\n\nfunction doGet(e){ return handle_(e); }\nfunction doPost(e){ return handle_(e); }\nfunction handle_(e){\n  var lock = LockService.getScriptLock();\n  if(!lock.tryLock(30000)) return json_({error:'同期処理中です。少し待って再度お試しください。'});\n  try{\n    e = e || {};\n    var props = PropertiesService.getScriptProperties();\n    var token = (e.parameter && e.parameter.token) || '';\n    var saved = props.getProperty('TOKEN');\n    if(!saved){\n      if(!token) return json_({error:'token required'});\n      props.setProperty('TOKEN', token);\n      saved = token;\n    }\n    if(token !== saved) return json_({error:'unauthorized'});\n    var book = SpreadsheetApp.getActiveSpreadsheet();\n    var active = props.getProperty(ACTIVE_BANK_);\n    if(e.postData && e.postData.contents){\n      var text = e.postData.contents;\n      validate_(text);\n      var sheet = book.getSheetByName(SYNC_SHEET_) || book.insertSheet(SYNC_SHEET_);\n      var bank = active === '1' ? 2 : 1;\n      var encoded = Utilities.base64Encode(text, Utilities.Charset.UTF_8);\n      var count = Math.ceil(encoded.length / CHUNK_SIZE_);\n      if(sheet.getMaxRows() < count + 1) sheet.insertRowsAfter(sheet.getMaxRows(), count + 1 - sheet.getMaxRows());\n      var rows = [[JSON.stringify({version:2,count:count,characters:text.length})]];\n      for(var i=0; i<count; i++){\n        // 接頭辞により、ユーザー入力が数式として実行されることを防ぎます。\n        rows.push(['chunk:' + encoded.slice(i*CHUNK_SIZE_, (i+1)*CHUNK_SIZE_)]);\n      }\n      sheet.getRange(1,bank,rows.length,1).setValues(rows);\n      SpreadsheetApp.flush();\n      if(readBank_(sheet,bank) !== text) throw new Error('保存内容が一致しません。直前の保存データを維持しました。');\n      // 全チャンクの保存と読戻しが成功してから、有効な保存先を切り替えます。\n      props.setProperty(ACTIVE_BANK_, String(bank));\n      try{\n        var years=updateReports_(reportBook_(),JSON.parse(text));\n        return json_({ok:true,version:3,characters:text.length,reportYears:years});\n      }catch(reportError){\n        // 同期データの保存は完了済み。レポートの失敗は別に通知する。\n        return json_({ok:true,version:3,characters:text.length,reportWarning:String(reportError.message||reportError)});\n      }\n    }\n    var text;\n    if(active){\n      if(active !== '1' && active !== '2') throw new Error('保存先の設定を確認してください。');\n      var sheet = book.getSheetByName(SYNC_SHEET_);\n      if(!sheet) throw new Error('同期用シートが見つかりません。');\n      text = readBank_(sheet,Number(active));\n    }else{\n      // v2で初めて送信するまでは、従来のA1を読み取れます。\n      text = book.getSheets()[0].getRange('A1').getValue() || '{}';\n    }\n    return ContentService.createTextOutput(text).setMimeType(ContentService.MimeType.JSON);\n  }catch(err){\n    return json_({error: String(err.message || '保存・取得に失敗しました。')});\n  }finally{\n    lock.releaseLock();\n  }\n}\nfunction readBank_(sheet,bank){\n  var meta = JSON.parse(sheet.getRange(1,bank).getValue());\n  if(meta.version !== 2 || !Number.isInteger(meta.count) || meta.count < 1 || meta.count >= sheet.getMaxRows()){\n    throw new Error('保存データの管理情報が不正です。');\n  }\n  var rows = sheet.getRange(2,bank,meta.count,1).getValues();\n  var encoded = rows.map(function(row){\n    if(typeof row[0] !== 'string' || row[0].slice(0,6) !== 'chunk:') throw new Error('保存データが欠けています。');\n    return row[0].slice(6);\n  }).join('');\n  var text = Utilities.newBlob(Utilities.base64Decode(encoded)).getDataAsString('UTF-8');\n  if(text.length !== meta.characters) throw new Error('保存データの長さが一致しません。');\n  validate_(text);\n  return text;\n}\nfunction validate_(text){\n  var data = JSON.parse(text);\n  if(!data || !data.monthsData || typeof data.monthsData !== 'object' || Array.isArray(data.monthsData)){\n    throw new Error('おかね日記のデータではありません。');\n  }\n}\nfunction json_(obj){\n  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);\n}\n\n// ===== 年別家計簿レポート（既存タブは変更しません） =====\nvar REPORT_TARGET_ID_ = '1RkwUq0fE3r5eSIMDAjYafql8u6oWYwO7N8Q9m2Tpq7I';\nvar REPORT_MAP_KEY_ = 'OKANE_REPORT_SHEETS_V1';\nvar REPORT_COLORS_ = {ink:'#29473D',green:'#416E5B',sage:'#E7EFE6',cream:'#FBF8EF',pink:'#F7E4E8',rose:'#A45D72',line:'#DFE7DC',white:'#FFFFFF'};\n\nfunction isNisaReport_(e,data){\n  var match=function(s){return /^(?:nisa|ニーサ|にーさ)(?:\\s*(?:つみたて|積立|積み立て|積立額|つみたて額))?$/i.test(String(s||'').normalize('NFKC').trim());};\n  return match(e.memo) || (!e.memo && (data.recurringTemplates||[]).some(function(t){return t.id===e.templateId && match(t.name);}));\n}\nfunction safeReportText_(value){\n  var text=String(value==null?'':value);\n  return /^[\\s]*[=+@-]/.test(text) ? \"'\"+text : text;\n}\nfunction reportModel_(data){\n  var categories=(data.categories||[]).map(function(c){return {id:c.id,name:c.name};});\n  var years={};\n  Object.keys(data.monthsData||{}).sort().forEach(function(key){\n    if(!/^\\d{4}-(0[1-9]|1[0-2])$/.test(key)) return;\n    var m=data.monthsData[key], year=key.slice(0,4), cats={}, gross=0, existingNisa=0;\n    var detail=[];\n    (m.expenses||[]).forEach(function(e){\n      var amount=Number(e.amount||0), nisa=isNisaReport_(e,data);\n      gross+=amount;\n      if(nisa) existingNisa+=amount;\n      else{\n        cats[e.categoryId]=(cats[e.categoryId]||0)+amount;\n        if(!categories.some(function(c){return c.id===e.categoryId;})) categories.push({id:e.categoryId,name:'削除済みの項目'});\n      }\n      var category=categories.find(function(c){return c.id===e.categoryId;});\n      detail.push([key,e.date||'日付なし',nisa?'NISA（支出登録分）':'支出',category?category.name:'削除済みの項目',amount,e.method||'',e.memo||'',e.id||'']);\n    });\n    var nisa=m.nisaContribution==null?existingNisa:Number(m.nisaContribution||0);\n    var budget=Object.values(m.budgets||{}).reduce(function(s,v){return s+Number(v||0);},0);\n    if(nisa>existingNisa) detail.push([key,'日付なし','NISA（専用欄）','NISA',nisa-existingNisa,'','専用欄の積立額から支出登録済み分を除いた金額','nisa-'+key]);\n    if(!years[year]) years[year]={};\n    years[year][key.slice(5)]={income:Number(m.income||0),budget:budget,spending:gross-existingNisa,nisa:nisa,\n      after:Number(m.income||0)-gross-Math.max(0,nisa-existingNisa),bank:Number(m.bankBalance||0),categories:cats,detail:detail};\n  });\n  return {years:years,categories:categories};\n}\nfunction reportBook_(){\n  var book=SpreadsheetApp.getActiveSpreadsheet();\n  if(!book || book.getId()!==REPORT_TARGET_ID_) throw new Error('指定した家計簿スプレッドシートに紐づいたApps Scriptで実行してください。');\n  return book;\n}\nfunction ownedReportSheet_(book,map,key,wanted){\n  var sheet=map[key] ? book.getSheets().find(function(s){return String(s.getSheetId())===String(map[key]);}) : null;\n  if(sheet) return sheet;\n  var name=wanted, n=1;\n  while(book.getSheetByName(name)){ name=wanted+'（家計簿'+(n===1?'':n)+'）'; n++; }\n  sheet=book.insertSheet(name);\n  map[key]=sheet.getSheetId();\n  // 新規作成の直後に所有情報を記録し、再実行で同じタブを使う。\n  PropertiesService.getScriptProperties().setProperty(REPORT_MAP_KEY_,JSON.stringify(map));\n  return sheet;\n}\nfunction ensureReportSize_(sheet,rows,columns){\n  if(sheet.getMaxRows()<rows) sheet.insertRowsAfter(sheet.getMaxRows(),rows-sheet.getMaxRows());\n  if(sheet.getMaxColumns()<columns) sheet.insertColumnsAfter(sheet.getMaxColumns(),columns-sheet.getMaxColumns());\n}\nfunction annualColumns_(sheet,categories){\n  var base=[['month','月'],['income','収入'],['budget','予算合計'],['spending','支出（NISA除く）'],['nisa','NISA積立額'],['after','積立後の残額'],['bank','銀行残高']];\n  var known=base.concat(categories.map(function(c){return ['cat:'+c.id,c.name];}));\n  var existing=sheet.getLastRow()>=6 ? sheet.getRange(6,1,1,Math.max(1,sheet.getLastColumn())).getValues()[0].filter(function(v){return !!v;}) : [];\n  var keys=existing.length?existing:base.map(function(c){return c[0];});\n  known.forEach(function(c){if(keys.indexOf(c[0])<0) keys.push(c[0]);});\n  return keys.map(function(key){var item=known.find(function(c){return c[0]===key;});return [key,item?item[1]:'削除済みの項目'];});\n}\nfunction styleReport_(sheet,columns){\n  var C=REPORT_COLORS_;\n  sheet.setHiddenGridlines(true);\n  sheet.setTabColor(C.green);\n  sheet.setFrozenRows(7);\n  // 横長の結合見出しを分断しないよう、列は固定しない。\n  sheet.setFrozenColumns(0);\n  sheet.getRange(1,1,22,columns).setFontFamily('Arial').setFontColor(C.ink).setBackground(C.cream).setVerticalAlignment('middle');\n  sheet.setColumnWidths(1,columns,130);\n  sheet.setColumnWidth(1,76);\n  sheet.setRowHeight(1,44);\n  sheet.setRowHeight(2,30);\n  sheet.setRowHeight(3,26);\n  sheet.setRowHeight(4,28);\n  sheet.setRowHeight(5,28);\n  sheet.setRowHeight(7,42);\n  sheet.setRowHeights(8,13,36);\n  [1,2,3,4,5,22].forEach(function(row){sheet.getRange(row,1,1,columns).breakApart().merge();});\n  sheet.getRange(1,1).setFontSize(22).setFontWeight('bold').setBackground(C.green).setFontColor(C.white);\n  sheet.getRange(2,1).setFontSize(10).setFontColor(C.green);\n  sheet.getRange(3,1,3,columns).setFontSize(10);\n  sheet.getRange(7,1,1,columns).setBackground(C.sage).setFontWeight('bold').setWrap(true);\n  sheet.getRange(8,1,12,columns).setBackgrounds(Array.from({length:12},function(_,i){return Array(columns).fill(i%2===0?C.white:C.cream);}));\n  sheet.getRange(8,2,13,columns-1).setNumberFormat('\"¥\"#,##0;[Red]-\"¥\"#,##0;\"¥\"0').setHorizontalAlignment('right');\n  sheet.getRange(20,1,1,columns).setBackground(C.sage).setFontWeight('bold');\n  sheet.getRange(7,1,14,columns).setBorder(true,true,true,true,false,true,C.line,SpreadsheetApp.BorderStyle.SOLID);\n  sheet.getRange(22,1).setFontSize(10).setWrap(true);\n  sheet.hideRows(6);\n}\nfunction writeAnnualReport_(sheet,year,months,categories){\n  var cols=annualColumns_(sheet,categories), width=cols.length;\n  ensureReportSize_(sheet,24,width);\n  var headers=cols.map(function(c){return safeReportText_(c[1]);});\n  var rows=[];\n  for(var n=1;n<=12;n++){\n    var m=months[String(n).padStart(2,'0')];\n    rows.push(cols.map(function(c){\n      if(c[0]==='month') return n+'月';\n      if(!m) return '';\n      return c[0].slice(0,4)==='cat:' ? (m.categories[c[0].slice(4)]||0) : m[c[0]];\n    }));\n  }\n  var totals=cols.map(function(c,i){\n    if(c[0]==='month') return '年間合計';\n    if(c[0]==='bank') return '—';\n    return rows.reduce(function(sum,row){return sum+Number(row[i]||0);},0);\n  });\n  styleReport_(sheet,width);\n  sheet.getRange(1,1).setValue('🌿 '+year+'年 おかね日記');\n  sheet.getRange(2,1).setValue('毎日の暮らしと、これからのための積立。');\n  sheet.getRange(3,1).setValue('最終更新：'+Utilities.formatDate(new Date(),'Asia/Tokyo','yyyy/MM/dd HH:mm'));\n  sheet.getRange(4,1).setValue('家計簿の「サーバーへ送信」で自動更新。空欄の月は未登録です。');\n  sheet.getRange(5,1).setValue('NISAは支出の内訳から除外。予算・積立後の残額はサイトと同じ計算です。');\n  sheet.getRange(6,1,1,width).setValues([cols.map(function(c){return c[0];})]);\n  sheet.getRange(7,1,1,width).setValues([headers]);\n  sheet.getRange(8,1,13,width).setValues(rows.concat([totals]));\n  sheet.getRange(22,1).setValue('このタブは自動更新用です。手書きのメモや元の表は別タブに残してください。銀行残高は月末残高とは限らないため年間合計しません。');\n  cols.forEach(function(c,i){\n    if(c[0]==='nisa') sheet.getRange(7,i+1,14,1).setBackground(REPORT_COLORS_.pink).setFontColor(REPORT_COLORS_.rose);\n    if(c[0]==='after') sheet.getRange(8,i+1,13,1).setFontWeight('bold');\n  });\n}\nfunction writeDetailReport_(sheet,year,months){\n  var headers=['年月','日付','区分','項目','金額','支払方法','メモ','記録ID'];\n  var rows=Object.keys(months).sort().flatMap(function(key){return months[key].detail;}).sort(function(a,b){return String(a[0]+a[1]).localeCompare(String(b[0]+b[1]));});\n  rows=rows.map(function(row){return row.map(function(v){return typeof v==='string'?safeReportText_(v):v;});});\n  var height=Math.max(2,rows.length+2), C=REPORT_COLORS_;\n  ensureReportSize_(sheet,height,8);\n  var previous=sheet.getLastRow();\n  if(previous>2) sheet.getRange(3,1,previous-2,8).clearContent();\n  sheet.getRange(1,1,1,8).breakApart().merge().setValue('🌷 '+year+'年 支出と積立の明細').setBackground(C.green).setFontColor(C.white).setFontSize(18).setFontWeight('bold');\n  sheet.getRange(2,1,1,8).setValues([headers]).setBackground(C.sage).setFontWeight('bold').setFontColor(C.ink);\n  if(rows.length){\n    sheet.getRange(3,1,rows.length,8).setValues(rows).setFontFamily('Arial').setFontSize(10).setFontColor(C.ink);\n    sheet.getRange(3,1,rows.length,8).setBackgrounds(rows.map(function(_,i){return Array(8).fill(i%2===0?C.white:C.cream);}));\n    sheet.getRange(3,5,rows.length,1).setNumberFormat('\"¥\"#,##0');\n    sheet.getRange(3,7,rows.length,1).setWrap(true);\n  }\n  sheet.setFrozenRows(2);\n  sheet.setHiddenGridlines(true);\n  sheet.setTabColor(C.rose);\n  sheet.setRowHeight(1,40);\n  sheet.setColumnWidths(1,8,120);\n  sheet.setColumnWidth(7,280);\n  sheet.hideColumns(8);\n}\nfunction updateReports_(book,data,emptyYear){\n  var model=reportModel_(data), props=PropertiesService.getScriptProperties();\n  var map=JSON.parse(props.getProperty(REPORT_MAP_KEY_)||'{}');\n  // 過去に自動作成した年も更新し、削除済みデータを表に残さない。\n  var years=new Set(Object.keys(model.years));\n  Object.keys(map).forEach(function(key){if(/^year:\\d{4}$/.test(key)) years.add(key.slice(5));});\n  if(!years.size) years.add(String(emptyYear||new Date().getFullYear()));\n  Array.from(years).sort().forEach(function(year){\n    var months=model.years[year]||{};\n    writeAnnualReport_(ownedReportSheet_(book,map,'year:'+year,year+'年'),year,months,model.categories);\n    writeDetailReport_(ownedReportSheet_(book,map,'detail:'+year,year+'年 明細'),year,months);\n  });\n  SpreadsheetApp.flush();\n  return Array.from(years).sort();\n}\n// Apps Scriptエディタから一度実行。送信済みデータを使い、なければ今年の空の表を作ります。\nfunction setupHouseholdSheets(){\n  var book=reportBook_(), lock=LockService.getScriptLock();\n  if(!lock.tryLock(30000)) throw new Error('同期処理中です。');\n  try{\n    var props=PropertiesService.getScriptProperties(), active=props.getProperty(ACTIVE_BANK_), text;\n    if(active){var sheet=book.getSheetByName(SYNC_SHEET_);text=readBank_(sheet,Number(active));}\n    else text=book.getSheets()[0].getRange('A1').getValue();\n    var data;\n    try{data=typeof text==='string'&&text.trim().startsWith('{')?JSON.parse(text):null;}catch(e){throw new Error('既存の保存データを確認してください。');}\n    updateReports_(book,data&&data.monthsData?data:{categories:[],monthsData:{}});\n  }finally{lock.releaseLock();}\n}\n";
 /* ================= 定数 ================= */
 const DEFAULT_CATEGORIES = [
   { id:"fixed",   name:"固定費",             color:"#5B6B8C" },
@@ -308,13 +319,24 @@ function spentByMethod(m,method){ return m.expenses.filter(e=>e.method===method)
 function totalBudget(m){ return Object.values(m.budgets).reduce((s,v)=>s+Number(v||0),0); }
 function totalSpent(m){ return m.expenses.reduce((s,e)=>s+Number(e.amount||0),0); }
 
+// 既に支出として記録済みの積立は、現金残額から重ねて差し引かない。
+function isNisaLabel(text){ return /^(?:nisa|ニーサ|にーさ)(?:\s*(?:つみたて|積立|積み立て|積立額|つみたて額))?$/i.test(String(text||'').normalize('NFKC').trim()); }
+function isNisaExpense(e){ return isNisaLabel(e.memo) || (!e.memo && state.data.recurringTemplates.some(t=>t.id===e.templateId && isNisaLabel(t.name))); }
+function recordedNisa(m){
+  return m.expenses.filter(isNisaExpense)
+    .reduce((sum,e)=>sum+Number(e.amount||0),0);
+}
+function nisaAmount(m){ return m.nisaContribution==null ? recordedNisa(m) : Number(m.nisaContribution||0); }
+function remainingAfterNisa(m){ return Number(m.income||0)-totalSpent(m)-Math.max(0,nisaAmount(m)-recordedNisa(m)); }
+function nisaYearTotal(){ return Object.entries(state.data.monthsData).filter(([key])=>key.startsWith(state.year+'-')).reduce((sum,[,m])=>sum+nisaAmount(m),0); }
+
 function buildSnapshot(year, monthNum, m){
   const catBudget={}, catActual={};
   CATS().forEach(c=>{ catBudget[c.id]=Number(m.budgets[c.id]||0); catActual[c.id]=spentByCategory(m,c.id); });
   const byMethod={}; METHODS.forEach(mm=> byMethod[mm]=spentByMethod(m,mm));
   return {
     monthKey: mKey(year,monthNum), year, monthNum, label:`${year}年${MONTH_LABELS[monthNum-1]}`,
-    bankBalance:Number(m.bankBalance||0), income:Number(m.income||0), catBudget, catActual,
+    bankBalance:Number(m.bankBalance||0), income:Number(m.income||0), nisaContribution:nisaAmount(m), afterNisa:remainingAfterNisa(m), catBudget, catActual,
     totalBudget: totalBudget(m), totalActual: totalSpent(m), byMethod,
     memo: m.memo||"", recordedAt: new Date().toISOString(),
   };
@@ -322,13 +344,13 @@ function buildSnapshot(year, monthNum, m){
 function buildTSV(history){
   const header = ["年月","収入","銀行残高","予算合計","実績合計","差額",
     ...CATS().flatMap(c=>[`${c.name}(予算)`,`${c.name}(実績)`]),
-    ...METHODS.map(m=>`${m}(実績)`), "メモ","記録日時"];
+    ...METHODS.map(m=>`${m}(実績)`), "メモ","記録日時","NISA積立額","積立後の残額"];
   const rows = [...history].sort((a,b)=> a.monthKey>b.monthKey?1:-1).map(h=>{
     const clean = s => String(s||"").replace(/[\t\n\r]+/g," ");
     return [h.label, h.income||0, h.bankBalance, h.totalBudget, h.totalActual, h.totalBudget-h.totalActual,
       ...CATS().flatMap(c=>[h.catBudget[c.id]||0, h.catActual[c.id]||0]),
       ...METHODS.map(m=>h.byMethod[m]||0), clean(h.memo),
-      h.recordedAt? new Date(h.recordedAt).toLocaleString("ja-JP") : ""].join("\t");
+      h.recordedAt? new Date(h.recordedAt).toLocaleString("ja-JP") : "", h.nisaContribution??"", h.afterNisa??""].join("\t");
   });
   return [header.join("\t"), ...rows].join("\n");
 }
@@ -337,7 +359,9 @@ function buildTSV(history){
 const now = new Date();
 const state = {
   data: loadData(),
-  view: "month",           // month | week | calendar | history
+  view: "month",           // month | week | calendar | charts | history
+  graphScope:"all",
+  syncHelpOpen:false,
   weekDate: todayISO(),
   selectedDate: todayISO(),
   year: now.getFullYear(),
@@ -365,7 +389,7 @@ function currentKey(){ return mKey(state.year, state.month); }
 
 function render(){
   const app = document.getElementById("app");
-  const views = {month:renderMonthView, week:renderWeekView, calendar:renderCalendarView, history:renderHistoryView};
+  const views = {month:renderMonthView, week:renderWeekView, calendar:renderCalendarView, charts:renderChartsView, history:renderHistoryView};
   app.innerHTML = renderHeader() + `<main class="content">${views[state.view]()}</main>` + renderBottomBar();
 }
 
@@ -383,7 +407,7 @@ function renderBottomBar(){
     <button data-action="go-today">${weekly?'今週':'今月'}</button>
   </div>`;
   return `<footer class="bottom-bar">${controls}<nav class="bottom-nav" aria-label="ページ切り替え">
-    ${[['month','月ごと'],['week','週間'],['calendar','月間'],['history','履歴']].map(([view,label])=>
+    ${[['month','月ごと'],['week','週間'],['calendar','月間'],['charts','グラフ'],['history','履歴']].map(([view,label])=>
       `<button data-action="set-view" data-view="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${label}</button>`).join('')}
   </nav></footer>`;
 }
@@ -487,6 +511,61 @@ function changePeriod(step){
   render();
 }
 
+// グラフ用の集計とSVGは、このページを開いたときだけ作る。
+function chartMonthData(key){
+  const totals=new Map();
+  (state.data.monthsData[key]?.expenses||[]).forEach(e=>{
+    if(isNisaExpense(e) || (state.graphScope==='living' && isFixedCategory(e.categoryId))) return;
+    const amount=Number(e.amount||0);
+    if(amount>0) totals.set(e.categoryId,(totals.get(e.categoryId)||0)+amount);
+  });
+  return totals;
+}
+function chartCategories(totals){
+  const ids=new Set(totals.flatMap(m=>[...m.keys()]));
+  const cats=CATS().filter(c=>ids.has(c.id)).map(c=>({...c}));
+  ids.forEach(id=>{ if(!cats.some(c=>c.id===id)) cats.push({id,name:'削除済みの項目',color:'#8A8A7E'}); });
+  return cats;
+}
+function renderChartsView(){
+  const months=Array.from({length:12},(_,i)=>chartMonthData(mKey(state.year,i+1)));
+  const cats=chartCategories(months), selected=months[state.month-1];
+  const entries=cats.map(c=>({...c,amount:selected.get(c.id)||0})).filter(c=>c.amount>0).sort((a,b)=>b.amount-a.amount);
+  const total=entries.reduce((sum,c)=>sum+c.amount,0);
+  const scopeName=state.graphScope==='living'?'生活費':'支出全体';
+  const circumference=2*Math.PI*66;
+  let offset=0;
+  const slices=entries.map(c=>{
+    const length=c.amount/total*circumference;
+    const circle=`<circle cx="100" cy="100" r="66" fill="none" stroke="${esc(c.color)}" stroke-width="28" stroke-dasharray="${length} ${circumference}" stroke-dashoffset="${-offset}" transform="rotate(-90 100 100)"><title>${esc(c.name)} ${yen(c.amount)} ${(c.amount/total*100).toFixed(1)}%</title></circle>`;
+    offset+=length; return circle;
+  }).join('');
+  const donut=total>0 ? `<svg id="spending-donut" class="graph-svg" viewBox="0 0 200 200" role="img" aria-label="${state.month}月の${scopeName}の内訳、合計${yen(total)}">
+    ${slices}<text x="100" y="94" text-anchor="middle" font-size="11" fill="var(--sub)">${scopeName}</text><text x="100" y="115" text-anchor="middle" font-size="${yen(total).length>10?13:17}" font-weight="700" fill="var(--ink)">${yen(total)}</text></svg>` : `<p class="empty">この月の対象となる支出はありません。</p>`;
+  const legend=entries.map(c=>`<div class="graph-legend-row"><span class="dot" style="background:${esc(c.color)}"></span><span class="name">${esc(c.name)}</span><span class="mono">${yen(c.amount)}</span><span style="min-width:48px;text-align:right;color:var(--sub)">${(c.amount/total*100).toFixed(1)}%</span></div>`).join('');
+  const totals=months.map(m=>[...m.values()].reduce((s,v)=>s+v,0));
+  const max=Math.max(...totals,1), height=154, baseline=188;
+  const guides=[0,.5,1].map(f=>`<line x1="46" y1="${baseline-f*height}" x2="356" y2="${baseline-f*height}" stroke="var(--line)"/><text x="42" y="${baseline-f*height+3}" text-anchor="end" font-size="9" fill="var(--sub)">${esc(yenShort(max*f))}</text>`).join('');
+  const bars=months.map((m,i)=>{
+    let bottom=baseline;
+    const rects=cats.map(c=>{
+      const value=m.get(c.id)||0; if(!value) return '';
+      const h=value/max*height; bottom-=h;
+      return `<rect x="${51+i*25}" y="${bottom}" width="16" height="${h}" fill="${esc(c.color)}"><title>${i+1}月 ${esc(c.name)} ${yen(value)}</title></rect>`;
+    }).join('');
+    return rects+`<text x="${59+i*25}" y="207" text-anchor="middle" font-size="10" fill="${i+1===state.month?'var(--primary)':'var(--sub)'}" font-weight="${i+1===state.month?'700':'400'}">${i+1}</text>`;
+  }).join('');
+  const yearLegend=cats.map(c=>`<span style="display:inline-flex;align-items:center;gap:4px"><span class="dot" style="background:${esc(c.color)};width:8px;height:8px"></span>${esc(c.name)}</span>`).join('');
+  const rows=months.map((m,i)=>`<tr><th scope="row">${i+1}月</th>${cats.map(c=>`<td>${yen(m.get(c.id)||0)}</td>`).join('')}<td>${yen(totals[i])}</td></tr>`).join('');
+  return `<section class="card"><h1 class="period-title">${state.year}年${state.month}月 · 支出の割合</h1>
+    <p class="label-sm">${scopeName}の金額と割合。NISAは資産形成として除きます。</p>${donut}<div class="graph-legend">${legend}</div>
+    <div class="graph-scope" aria-label="グラフの集計対象">${[['all','支出全体'],['living','生活費のみ']].map(([value,label])=>`<button data-action="graph-scope" data-scope="${value}" aria-pressed="${state.graphScope===value}" class="${state.graphScope===value?'active':''}">${label}</button>`).join('')}</div>
+    <p class="label-sm">生活費のみでは固定費を除きます。日付なしの支出も、その月に含めます。</p></section>
+    <section class="card"><h2 class="period-title">${state.year}年 · 月ごとの支出</h2><p class="label-sm">${scopeName}を項目別に色分け。月全体の金額と内訳を比べられます。</p>
+    ${totals.some(v=>v>0)?`<svg id="spending-stacked" class="graph-svg" viewBox="0 0 360 222" role="img" aria-label="${state.year}年の月別支出の積み上げ棒グラフ">${guides}${bars}</svg><div style="display:flex;flex-wrap:wrap;gap:8px;font-size:11px">${yearLegend}</div>`:'<p class="empty">この年の対象となる支出はありません。</p>'}
+    <details style="margin-top:16px"><summary style="font-size:14px;cursor:pointer">月ごとの金額を表で見る</summary><div class="graph-table-wrap"><table class="graph-table"><thead><tr><th scope="col">月</th>${cats.map(c=>`<th scope="col">${esc(c.name)}</th>`).join('')}<th scope="col">合計</th></tr></thead><tbody>${rows}</tbody></table></div></details></section>`;
+}
+
 function renderMonthView(){
   const key = currentKey();
   const md = getMonth(state.data, key);
@@ -546,6 +625,18 @@ function renderMonthView(){
         <span>収入からの残り</span><span class="mono ${incomeRemaining<0?'neg':''}" id="income-remaining">${yen(incomeRemaining)}</span>
       </div>
     </div>
+
+    <section class="card" id="nisa-card">
+      <label class="card-title" for="nisa-input">🌱 ${state.month}月のNISA積立額</label>
+      <div class="amount-row"><span class="mono" style="font-size:18px">¥</span>
+        <input id="nisa-input" class="amount-input mono" type="number" inputmode="numeric" min="0" step="1" placeholder="0"
+          value="${nisaAmount(md)||''}" data-action="input-nisa" /></div>
+      <p class="label-sm">その月に積み立てた金額を記録します。この欄の入力は支出合計・日別・週間合計には加算しません。</p>
+      <p class="label-sm" id="nisa-overlap">${recordedNisa(md)>0?`支出に登録済みのNISA ${yen(recordedNisa(md))} は、積立後の残額から二重に差し引きません。`:''}</p>
+      <div class="row-between"><span style="font-size:13px">${state.year}年の積立合計</span><strong class="mono" id="nisa-year-total">${yen(nisaYearTotal())}</strong></div>
+      <div class="label-sm">記録した積立額の合計です。運用益を含む評価額ではありません。</div>
+      <div class="row-between" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><span style="font-size:14px">積立後に残るお金</span><strong class="mono ${remainingAfterNisa(md)<0?'neg':''}" id="after-nisa">${yen(remainingAfterNisa(md))}</strong></div>
+    </section>
 
     <div class="card">
       <div class="card-title">💰 銀行残高（給料日に記入）</div>
@@ -650,7 +741,7 @@ function renderSyncCard(){
     <div class="sync-status">最終同期：${lastSync}</div>
     ${d.lastPullInfo?`<div class="sync-status" style="margin-top:2px;">最後に取得したデータ → ${esc(d.lastPullInfo)}</div>`:""}
     ${d.lastPushedAt?`<div class="sync-status" style="margin-top:2px;">最後に送信した日時 → ${esc(new Date(d.lastPushedAt).toLocaleString("ja-JP"))}</div>`:""}
-    <details class="help" style="margin-top:10px;">
+    <details class="help" id="sync-help" ${state.syncHelpOpen?'open':''} style="margin-top:10px;">
       <summary>設定方法・同期サーバーの更新</summary>
       <div class="help-steps">
         <strong>以前から使っている方：</strong>最新データをファイルに書き出した後、既存のApps Scriptを下のコードに置き換えて保存。「デプロイ」→「デプロイを管理」→鉛筆→「新バージョン」を選択して更新してください。URL・合言葉は同じままです。最新データのある端末から先に送信してください。<br/><br/>
@@ -664,7 +755,7 @@ function renderSyncCard(){
         7. 合言葉（トークン）は自分だけがわかる好きな文字列でOK。全端末で同じものを使う<br/>
         8. まずこの端末で「⬆ サーバーへ送信」を押す→他の端末では同じURL・合言葉を入れて「⬇ サーバーから取得」を押す
       </div>
-      <div class="code-box" id="gas-code">${esc(GAS_CODE)}</div>
+      <div class="code-box" id="gas-code">${state.syncHelpOpen?esc(GAS_CODE):''}</div>
       <button style="font-size:12px; color:var(--primary); text-decoration:underline;" data-action="copy-gas-code">📋 上のコードをコピー</button>
     </details>
   </div>`;
@@ -880,6 +971,7 @@ function renderHistoryView(){
         const methodLines = METHODS.map(m=> `<div class="hist-line"><span>${esc(m)}</span><span class="mono">${yen(h.byMethod[m])}</span></div>`).join("");
         body = `<div class="hist-body">
           <div class="hist-line"><span>収入</span><span class="mono">${yen(h.income||0)}</span></div>
+          <div class="hist-line"><span>NISA積立額</span><span class="mono">${h.nisaContribution==null?"未記録":yen(h.nisaContribution)}</span></div>
           <div class="hist-line"><span>銀行残高</span><span class="mono">${yen(h.bankBalance)}</span></div>
           ${catLines}
           <div style="border-top:1px solid var(--softBorder); padding-top:6px;">${methodLines}</div>
@@ -954,8 +1046,23 @@ function setIncome(value){
   const remaining = income - tSpent;
   const baseEl = document.getElementById("income-base");
   const remEl = document.getElementById("income-remaining");
+  updateNisaSummary();
   if(baseEl) baseEl.textContent = yen(income);
   if(remEl){ remEl.textContent = yen(remaining); remEl.classList.toggle("neg", remaining<0); }
+}
+function updateNisaSummary(){
+  const md=getMonth(state.data,currentKey());
+  const yearEl=document.getElementById('nisa-year-total');
+  const afterEl=document.getElementById('after-nisa');
+  if(yearEl) yearEl.textContent=yen(nisaYearTotal());
+  if(afterEl){ const amount=remainingAfterNisa(md); afterEl.textContent=yen(amount); afterEl.classList.toggle('neg',amount<0); }
+}
+function setNisa(value){
+  const amount=value==='' ? 0 : Number(value);
+  if(!Number.isFinite(amount) || amount<0) return;
+  withMonth(state.data,currentKey(),d=>{ d.nisaContribution=amount; });
+  saveData();
+  updateNisaSummary();
 }
 function addExpense(){
   const f = state.addForm;
@@ -1071,9 +1178,9 @@ async function pushSync(){
     state.data.lastPushedAt = now;
     state.data.lastSyncedAt = now;
     saveData();
-    state.syncMessage="送信完了：サーバーの保存内容との一致を確認しました。";
+    state.syncMessage=json.reportWarning ? "同期の保存は確認できましたが、スプシの表を更新できませんでした："+json.reportWarning : "送信完了：サーバーの保存内容との一致を確認しました。"+(json.reportYears ? " 年別家計簿も更新しました。" : "");
     render();
-    showToast("保存内容の一致を確認しました");
+    showToast(json.reportWarning?"保存済み・家計簿の表は要確認":"保存内容の一致を確認しました");
   }catch(err){ syncMessage("送信確認に失敗："+err.message); }
   finally{ state.syncBusy=false; }
 }
@@ -1173,6 +1280,7 @@ document.addEventListener("click", (e)=>{
 
   if(act==="set-view"){ state.view = el.dataset.view; state.openCat=null; state.addForm=null; state.editForm=null; render(); window.scrollTo(0,0); }
   else if(act==="set-month"){ state.month = Number(el.dataset.month); state.openCat=null; state.addForm=null; state.editForm=null; render(); }
+  else if(act==="graph-scope"){ state.graphScope=el.dataset.scope; render(); }
   else if(act==="shift-period"){ changePeriod(Number(el.dataset.step)); }
   else if(act==="select-day"){ state.selectedDate=el.dataset.date; render(); }
   else if(act==="go-today"){
@@ -1250,6 +1358,7 @@ document.addEventListener("input", (e)=>{
   if(act==="input-budget"){ setBudget(el.dataset.cat, el.value); }
   else if(act==="input-bank"){ setBankBalance(el.value); }
   else if(act==="input-income"){ setIncome(el.value); }
+  else if(act==="input-nisa"){ setNisa(el.value); }
   else if(act==="input-memo"){ setMemo(el.value); }
   else if(act==="form-amount"){ state.addForm.amount = el.value; }
   else if(act==="form-date"){ state.addForm.date = el.value; }
@@ -1288,6 +1397,12 @@ document.addEventListener("change", (e)=>{
   }
   if(el.dataset.action==="tpl-category"){ state.tplForm.categoryId = el.value; }
 });
+
+document.addEventListener('toggle', e=>{
+  if(e.target.id!=='sync-help') return;
+  state.syncHelpOpen=e.target.open;
+  if(e.target.open){ const code=e.target.querySelector('#gas-code'); if(code && !code.textContent) code.textContent=GAS_CODE; }
+}, true);
 
 /* ================= 起動 ================= */
 if(!state.data._migrations?.fixedMonthlyV1){
